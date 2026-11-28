@@ -7,6 +7,7 @@ export {
   checkScript,
   DEFAULT_MAX_WORDS,
   lengthFor,
+  LENGTH_OVER_PROBLEM,
   OPTIONAL_FIELD_PROBLEM,
   sectionFor,
   SOFT_PROBLEM,
@@ -61,7 +62,9 @@ Write these fields:
   Chart only what the source sentence itself compares: both values of a change, or each group's
   value on the same measure. Never add a starting 0, a baseline or a total it doesn't give, and
   never put two different measures on one chart. "percentage points" (an effect size) is never a
-  share. If unsure, "none": the beat's number is still shown big on screen.
+  share: prefer kind "bars" with the groups' effects from the source (2-3 items), or one item for a
+  single effect ("8 percentage points") — the on-screen bar shows that yellow diff. If unsure,
+  "none": a spoken "N percentage points" still becomes a yellow bar; other lone numbers stay big.
   With "none": items [] and unit "".
 - broll and shots for the hook, each beat and the closing: broll is 2-4 words for the topic;
   shots are 3 visually different stock-video searches of at most 3 concrete, filmable words

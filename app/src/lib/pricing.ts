@@ -7,7 +7,7 @@
 export const PRICES = {
   /** Per 1M tokens. Reasoning tokens are billed as output (they're included in the output count). */
   "gpt-5-mini": { input: 0.25, cachedInput: 0.025, output: 2.0 },
-  /** tts-1: per 1M characters of text read aloud. */
+  /** TTS estimate: ~$15 / 1M characters (tts-1 list price; gpt-4o-mini-tts is similar in practice). */
   ttsPerMillionChars: 15.0,
   /** Whisper transcription: per minute of audio. */
   whisperPerMinute: 0.006,

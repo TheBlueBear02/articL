@@ -1,4 +1,4 @@
-// Phase 3: text -> speech (OpenAI tts-1) -> word timestamps (Whisper). Ported from scripts/make-audio.ts.
+// Phase 3: text -> speech (OpenAI gpt-4o-mini-tts) -> word timestamps (Whisper).
 import { openaiKey } from "./openai";
 import type { Word } from "./jobs";
 
@@ -11,8 +11,8 @@ export async function textToSpeech(text: string, speed = SPEED): Promise<Buffer>
     method: "POST",
     headers: { Authorization: `Bearer ${openaiKey()}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: "tts-1",
-      voice: process.env.OPENAI_TTS_VOICE || "nova",
+      model: process.env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts",
+      voice: process.env.OPENAI_TTS_VOICE || "cedar",
       input: text,
       speed,
       response_format: "mp3",

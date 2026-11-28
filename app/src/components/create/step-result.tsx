@@ -103,7 +103,7 @@ export function StepResult({ job }: { job: Job }) {
           hint="Start fresh with a new PDF"
           onClick={() => {
             track(job.id, "another_paper");
-            router.push("/create");
+            window.location.assign("/create");
           }}
         />
       </Card>

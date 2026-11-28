@@ -11,6 +11,8 @@ export const targetMinWords = (maxWords: number) => Math.round(maxWords * 0.8);
 
 /** Problems worth one rewrite but not a failed run: on the last attempt the script is used anyway. */
 export const SOFT_PROBLEM = /^(Too short|Too long|Jargon|Spoiler|Order)\b/;
+/** Soft "Too long:…" or hard "Script is N words…" — both mean drop a point and redraft if needed. */
+export const LENGTH_OVER_PROBLEM = /^(Too long:|Script is \d+ words)/;
 // Up to 30% over is accepted on the last attempt: the recorded length is the real gate (one shorter
 // rewrite over 60 s, never over 75 s). Testing: Bertrand failed outright at 200 words for 150.
 const SOFT_OVER = 1.3;
@@ -448,26 +450,31 @@ export function checkChart(
   beatText: string,
 ): { chart: Chart } | { problem: string } {
   if (!chart || !(chart.kind in CHART_SIZES)) return { problem: "none" };
-  const [min, max] = CHART_SIZES[chart.kind];
   const items = (chart.items ?? []).map((i) => ({
     label: plainWords(i.label ?? "").split(" ").slice(0, 4).join(" "),
     value: String(i.value ?? "").replace(/[,%\s]/g, ""),
   }));
-  if (items.length < min || items.length > max) return { problem: `${items.length} items` };
   const sourceNums = new Set(numbersIn(evidence));
   const saidNums = new Set(numbersIn(beatText));
   // Word stems, so a label's "obtained" matches the source's "obtain" (testing: Bertrand).
   const stem = (w: string) => singular(w).replace(/(ing|ed|d)$/, "");
   const sourceWords = plainWords(evidence).split(" ").map(stem);
   const unit = plainWords(chart.unit ?? "");
+  // A single percentage-point effect may be one yellow bar ("8 percentage points").
+  const [sizeMin, sizeMax] = CHART_SIZES[chart.kind];
+  const min = chart.kind === "bars" && unit === "percentage points" ? 1 : sizeMin;
+  const max = sizeMax;
+  if (items.length < min || items.length > max) return { problem: `${items.length} items` };
   for (const it of items) {
     if (!/^\d+(\.\d+)?$/.test(it.value)) return { problem: `value "${it.value}" is not a number` };
     if (/^(19|20)\d{2}$/.test(it.value)) return { problem: `value ${it.value} is a year` }; // years are labels, not bars
     if (!sourceNums.has(it.value)) return { problem: `${it.value} is not in the source sentence` };
     if (!saidNums.has(it.value)) return { problem: `${it.value} is not said in the beat` };
     const words = it.label.split(" ").filter((w) => w && !LABEL_FILLER.has(w));
-    if (chart.kind !== "share" && !words.length) return { problem: "empty label" };
-    const generic = (w: string) => chart.kind === "change" && CHANGE_LABELS.has(w);
+    // One-item PP bars may use a short label like "difference" that isn't in the source.
+    const ppSolo = chart.kind === "bars" && unit === "percentage points" && items.length === 1;
+    if (chart.kind !== "share" && !words.length && !ppSolo) return { problem: "empty label" };
+    const generic = (w: string) => (chart.kind === "change" && CHANGE_LABELS.has(w)) || (ppSolo && w === "difference");
     const missing = words.find((w) => !sourceWords.includes(stem(w)) && !sourceNums.has(w) && !generic(w));
     if (missing) return { problem: `label word "${missing}" is not in the source sentence` };
   }

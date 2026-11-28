@@ -207,11 +207,16 @@ export type ChartView = {
   /** Shown under the chart ("percentage points", "rupees"); "" for percent, which shows as "%". */
   caption: string;
   percent: boolean;
+  /** Percentage-point effect: bars stay muted and the yellow fill is the diff (last item, or the only one). */
+  ppDiff?: boolean;
   items: { label: string; value: string; at: number; size: number }[];
 };
 export type Callout = { main: string; sub: string; start: number; end: number; chart?: ChartView };
 
 const digitsOf = (word: string) => word.replace(/,(?=\d{3})/g, "").replace(/[^\d.]/g, "").replace(/\.$/, "");
+
+/** Bar length for a percentage-point effect: 20 pp fills the track; smaller diffs stay readable. */
+const PP_BAR_SCALE = 20;
 
 /**
  * Time a beat's chart: each value appears as it is spoken (searching forward through the words, so
@@ -235,6 +240,7 @@ function chartCallout(seg: TimelineSegment, chart: Chart): Callout | null {
   const segEnd = seg.start + seg.length;
   const start = round(Math.max(seg.start, times[0] - 0.15));
   const percent = chart.unit === "percent";
+  const ppDiff = chart.unit === "percentage points";
   return {
     main: "",
     sub: "",
@@ -244,19 +250,27 @@ function chartCallout(seg: TimelineSegment, chart: Chart): Callout | null {
       kind: chart.kind,
       caption: percent ? "" : chart.unit,
       percent,
+      ...(ppDiff ? { ppDiff: true } : {}),
       items: chart.items.map((it, i) => ({
         label: it.label,
         value: it.value,
         at: Math.min(times[i], round(segEnd - 0.3)),
-        size: chart.kind === "share" ? Number(it.value) / 100 : largest > 0 ? Number(it.value) / largest : 0,
+        size:
+          chart.kind === "share"
+            ? Number(it.value) / 100
+            : ppDiff
+              ? Math.min(1, Number(it.value) / PP_BAR_SCALE)
+              : largest > 0
+                ? Number(it.value) / largest
+                : 0,
       })),
     },
   };
 }
 
 /**
- * One big-number callout per beat that speaks a number: "7.5" + "percentage points",
- * "9 to 12 percent" -> "9–12%". Shown from when the number is spoken.
+ * One big-number callout per beat that speaks a number: "7.5" + "percentage points" becomes a
+ * yellow bars chart of the diff; "9 to 12 percent" -> "9–12%". Shown from when the number is spoken.
  */
 export function findCallouts(timeline: Timeline): Callout[] {
   const out: Callout[] = [];
@@ -277,21 +291,40 @@ export function findCallouts(timeline: Timeline): Callout[] {
       main += "–" + w[j + 1].word.replace(/[^\d.,%]/g, "");
       j += 2;
     }
-    // "percentage points" is not "%": keep it as a label. Check it before plain "percent".
-    const sub: string[] = [];
-    if (/^percentage$/i.test(w[j]?.word ?? "") && /^points?/i.test(w[j + 1]?.word ?? "")) {
-      sub.push("percentage points");
-      j += 2;
-    } else if (/^percent$/i.test(w[j]?.word ?? "")) {
+    // "percentage points" is not "%": a yellow bar of the diff. Check it before plain "percent".
+    const isPp = /^percentage$/i.test(w[j]?.word ?? "") && /^points?/i.test(w[j + 1]?.word ?? "");
+    if (isPp) j += 2;
+    else if (/^percent$/i.test(w[j]?.word ?? "")) {
       main += "%";
       j++;
     }
     const segEnd = seg.start + seg.length;
+    const start = w[i].start;
+    const end = round(Math.min(segEnd, start + CALLOUT_HOLD_S));
+    // Single effect size ("8 percentage points"): bars chart with the yellow diff fill.
+    // Ranges ("9–12 percentage points") stay a plain callout — a bar needs one value.
+    if (isPp && !main.includes("–") && /^\d+(\.\d+)?$/.test(main.replace(/,/g, ""))) {
+      const value = main.replace(/,/g, "");
+      out.push({
+        main: "",
+        sub: "",
+        start,
+        end,
+        chart: {
+          kind: "bars",
+          caption: "percentage points",
+          percent: false,
+          ppDiff: true,
+          items: [{ label: "difference", value, at: start, size: Math.min(1, Number(value) / PP_BAR_SCALE) }],
+        },
+      });
+      continue;
+    }
     out.push({
       main,
-      sub: sub.join(" "),
-      start: w[i].start,
-      end: round(Math.min(segEnd, w[i].start + CALLOUT_HOLD_S)),
+      sub: isPp ? "percentage points" : "",
+      start,
+      end,
     });
   }
   // A chart needs reading time. Testing (Olken): "...about 24 percent" ended its beat, so the chart
@@ -392,50 +425,82 @@ const MAP_MIN_S = 1.6;
  * When the map intro shows: as the place is first said ("Afghan", "England", "Java"), anywhere in
  * the script once the hook title is gone, matched on the first 5 letters of `placeWords` (the
  * country and the study place's own names). At the start of the first beat if it's never said.
- * Null when there's no beat or no room before the loop seconds.
+ * `busy` windows (e.g. LinkedIn method / verdict panels) are skipped so the map isn't hidden under
+ * them — peers & policymakers videos get the same map intro as Social / Student.
+ * Null when there's no beat or no room before the loop / end-card seconds.
  * Testing (Olken): the map listened for "Indonesia" in the first beat only; the script said "Java"
  * (hook and beat 1, 13 s later), so the map showed at the beat's start instead.
  */
-export function planMap(timeline: Timeline, placeWords: string[]): { start: number; end: number } | null {
+export function planMap(
+  timeline: Timeline,
+  placeWords: string[],
+  busy: [number, number][] = [],
+): { start: number; end: number } | null {
   const firstBeat = timeline.segments.find((s) => s.kind === "beat");
   if (!firstBeat) return null;
+  // LinkedIn holds the closing card (endHold) instead of looping; leave that air clear too.
+  const quietFrom = round(timeline.duration - (timeline.segments.some((s) => s.kind === "closing") ? 0.3 : LOOP_LEAD_S + 0.3));
   const earliest = titleOffAt(timeline) + 0.3;
-  const latest = timeline.duration - LOOP_LEAD_S - 0.3 - MAP_MIN_S;
+  const latest = quietFrom - MAP_MIN_S;
+  if (latest < earliest) return null;
+  const blocked = busy.map(([a, b]): [number, number] => [a - 0.2, b + 0.2]);
+  const overlaps = (t: number) => blocked.some(([a, b]) => t < b && t + MAP_MIN_S > a);
   const prefixes = [...new Set(placeWords.map((w) => plainWord(w).slice(0, 5)).filter((p) => p.length >= 4))];
   const said = timeline.segments
     .flatMap((s) => s.words)
-    .find((w) => w.start - 0.15 >= earliest && w.start - 0.15 <= latest && prefixes.some((p) => plainWord(w.word).startsWith(p)));
-  const start = round(said ? said.start - 0.15 : Math.max(firstBeat.start + 0.2, earliest));
-  const end = round(Math.min(start + MAP_S, timeline.duration - LOOP_LEAD_S - 0.3));
+    .find(
+      (w) =>
+        w.start - 0.15 >= earliest &&
+        w.start - 0.15 <= latest &&
+        !overlaps(w.start - 0.15) &&
+        prefixes.some((p) => plainWord(w.word).startsWith(p)),
+    );
+  let start = round(said ? said.start - 0.15 : Math.max(firstBeat.start + 0.2, earliest));
+  // If the fallback lands in a panel, slide past blocked windows until it fits.
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (const [a, b] of blocked) {
+      if (start < b && start + MAP_MIN_S > a) {
+        start = round(b);
+        moved = true;
+      }
+    }
+  }
+  if (start > latest) return null;
+  const nextBlock = Math.min(quietFrom, ...blocked.map(([a]) => a).filter((a) => a >= start));
+  const end = round(Math.min(start + MAP_S, nextBlock));
   return end - start >= MAP_MIN_S ? { start, end } : null;
 }
 
-/** How long a finding's paper-quote popup stays on screen (seconds). */
-const QUOTE_POPUP_S = 3.2;
-/** Max characters for a quote popup: one short sentence at a large type size. */
-const QUOTE_POPUP_CHARS = 110;
+/** How long a finding's paper-screenshot popup stays on screen (seconds). */
+const PAPER_SHOT_S = 3.2;
 
-/** Quote popup window at the start of a finding beat (short; not the whole segment). */
-function quotePopupWindow(s: TimelineSegment): { start: number; end: number } {
+/** Paper-screenshot popup window at the start of a finding beat (short; not the whole segment). */
+export function paperShotWindow(s: TimelineSegment): { start: number; end: number } {
   const start = round(s.start + 0.2);
-  return { start, end: round(Math.min(s.start + s.length - 0.1, start + QUOTE_POPUP_S)) };
+  return { start, end: round(Math.min(s.start + s.length - 0.1, start + PAPER_SHOT_S)) };
 }
 
 /**
- * LinkedIn: the windows that hold the band above the captions or the whole screen (panels, quoted
- * findings, the closing card), so pop-ups and the paper page stay clear of them.
+ * LinkedIn: the windows that hold the band above the captions or the whole screen (panels, paper
+ * screenshot findings, the closing card), so pop-ups and the paper page stay clear of them.
  */
-export function linkedinBusy(timeline: Timeline, quoteSegments: number[] = []): [number, number][] {
+export function linkedinBusy(timeline: Timeline, paperShotSegments: number[] = []): [number, number][] {
   const out: [number, number][] = [];
   for (const s of timeline.segments) {
     if (s.panel) out.push([s.start, s.start + s.length]);
-    if (quoteSegments.includes(s.index)) {
-      const w = quotePopupWindow(s);
+    if (paperShotSegments.includes(s.index)) {
+      const w = paperShotWindow(s);
       out.push([w.start, w.end]);
     }
     if (s.kind === "closing") out.push([s.start, timeline.duration]);
   }
   return out;
+}
+
+/** Panel windows only (for scheduling the map around LinkedIn method / verdict cards). */
+export function linkedinPanelBusy(timeline: Timeline): [number, number][] {
+  return timeline.segments.filter((s) => s.panel).map((s) => [s.start, s.start + s.length]);
 }
 
 // ---- Paper page ----
@@ -690,8 +755,10 @@ export type LinkedinExtras = {
   method?: { label: string; value: string }[];
   /** "What it shows" (the main finding) / "What it doesn't" (the limitation), from the points. */
   verdict?: { shows: string; doesnt: string };
-  /** Findings beats (segment index) -> the paper's sentence; shown as a short one-sentence popup. */
-  quotes?: Record<number, string>;
+  /** Findings beats (segment indices) that show a paper-page screenshot popup instead of a quote. */
+  paperShots?: number[];
+  /** JPEG of the paper's first page (relative to the project), reused for each finding screenshot. */
+  paperShotFile?: string;
   card: {
     title?: string;
     authors?: string;
@@ -710,13 +777,6 @@ function clip(text: string, max: number): string {
   const t = text.replace(/\s+/g, " ").trim();
   if (t.length <= max) return t;
   return t.slice(0, t.lastIndexOf(" ", max - 1)).replace(/[,;:]$/, "") + "…";
-}
-
-/** First sentence only (for quote popups that must stay readable on screen). */
-function firstSentence(text: string): string {
-  const t = text.replace(/\s+/g, " ").trim();
-  const m = t.match(/^(.+?[.!?])(?:\s|$)/);
-  return (m?.[1] ?? t).trim();
 }
 
 /**
@@ -746,20 +806,32 @@ function inlineJson(value: unknown): string {
 
 const fadesInto = (globalIndex: number) => globalIndex > 0 && globalIndex % 2 === 1;
 
-/** LinkedIn's on-screen parts, timed to their beats. */
-function linkedinData(timeline: Timeline, li: LinkedinExtras) {
-  const window = (s: TimelineSegment) => ({ start: round(s.start + 0.2), end: round(s.start + s.length - 0.1) });
+/**
+ * LinkedIn's on-screen parts, timed to their beats. When the map intro overlaps the method beat,
+ * the method panel starts after the map so peers & policymakers still see the zoom.
+ */
+function linkedinData(timeline: Timeline, li: LinkedinExtras, map?: { start: number; end: number } | null) {
+  const window = (s: TimelineSegment, after = 0) => ({
+    start: round(Math.max(s.start + 0.2, after)),
+    end: round(s.start + s.length - 0.1),
+  });
   const methodSeg = timeline.segments.find((s) => s.panel === "method");
   const verdictSeg = timeline.segments.find((s) => s.panel === "verdict");
   const closing = timeline.segments.find((s) => s.kind === "closing");
+  const mapAfterMethod =
+    map && methodSeg && map.start < methodSeg.start + methodSeg.length && map.end > methodSeg.start ? map.end + 0.1 : 0;
+  const methodWin = methodSeg && li.method?.length ? window(methodSeg, mapAfterMethod) : null;
   return {
     byline: li.byline?.trim() || null,
-    method: methodSeg && li.method?.length ? { ...window(methodSeg), rows: li.method.map((r) => ({ label: r.label, value: clip(r.value, 70) })) } : null,
+    method: methodWin && methodWin.end - methodWin.start >= 1.2 ? { ...methodWin, rows: li.method!.map((r) => ({ label: r.label, value: clip(r.value, 70) })) } : null,
     verdict: verdictSeg && li.verdict ? { ...window(verdictSeg), shows: clip(li.verdict.shows, 150), doesnt: clip(li.verdict.doesnt, 150) } : null,
-    quotes: Object.entries(li.quotes ?? {})
-      .map(([i, text]) => ({ seg: timeline.segments[Number(i)], text }))
-      .filter((q) => q.seg && !q.seg.panel)
-      .map((q) => ({ ...quotePopupWindow(q.seg), text: clip(firstSentence(q.text), QUOTE_POPUP_CHARS) })),
+    paperShots:
+      li.paperShotFile && li.paperShots?.length
+        ? li.paperShots
+            .map((i) => timeline.segments[i])
+            .filter((s): s is TimelineSegment => !!s && !s.panel)
+            .map((s) => ({ ...paperShotWindow(s), file: li.paperShotFile! }))
+        : [],
     card: closing ? { start: round(closing.start), ...li.card } : null,
   };
 }
@@ -858,7 +930,7 @@ export function buildCompositionHtml(
     credit: extras.credit?.trim() || null,
     popups: popups.map((p) => ({ start: p.start, end: p.end, tilt: p.side === "left" ? -4 : 4 })),
     paper: paper ? { start: paper.start, end: paper.end } : null,
-    li: extras.linkedin ? linkedinData(timeline, extras.linkedin) : null,
+    li: extras.linkedin ? linkedinData(timeline, extras.linkedin, extras.map) : null,
     map: map
       ? {
           start: map.start,
@@ -946,6 +1018,11 @@ export function buildCompositionHtml(
       .chart .brow { margin: 8px 0; }
       .chart .btrack { position: relative; height: 70px; margin-top: 6px; }
       .chart .bfill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 12px; transform-origin: 0 50%; }
+      /* Percentage-point diffs: muted track bars, yellow only on the diff (last / only item). */
+      .chart.pp-diff .bfill { background: rgba(255,255,255,0.35); }
+      .chart.pp-diff .brow.diff .bfill { background: var(--accent); }
+      .chart.pp-diff .cbar { background: rgba(255,255,255,0.35); }
+      .chart.pp-diff .col.last .cbar { background: var(--accent); }
       .chart .btrack .val { position: absolute; top: 0; line-height: 70px; }
       /* Change: two columns, before and after, with an arrow between. */
       .chart .cols { display: flex; justify-content: center; align-items: flex-end; gap: 20px; height: 340px; }
@@ -1044,14 +1121,18 @@ export function buildCompositionHtml(
       .lip .half .v { font-size: 32px; font-weight: 700; line-height: 1.25; }
       .lip .half.no .k { color: #ff8a80; }
       .lip .half.yes .k { color: var(--accent); }
-      /* One short paper sentence under a finding — large type, brief on screen. */
-      #liquote { position: absolute; z-index: 1003; left: 100px; right: 100px; top: 1180px; height: 260px; }
-      .liq {
-        position: absolute; left: 0; right: 0; top: 0; opacity: 0; background: rgba(0,0,0,0.62); border-radius: 18px;
-        padding: 22px 28px 24px; border-left: 6px solid var(--accent);
+      /* Finding evidence: a paper-page screenshot popup below the captions (replaces italic quotes). */
+      #lipaper { position: absolute; z-index: 1003; left: 0; right: 0; top: 0; height: 1920px; pointer-events: none; }
+      .lips {
+        position: absolute; top: 1190px; left: 265px; width: 550px; height: 412px; overflow: hidden;
+        border-radius: 14px; background: #fff; opacity: 0; box-shadow: 0 26px 70px rgba(0,0,0,0.6);
+        transform-origin: 50% 70%;
       }
-      .liq .t { color: rgba(255,255,255,0.95); font-style: italic; font-family: Georgia, "Times New Roman", serif; font-size: 44px; line-height: 1.28; }
-      .liq .src { margin-top: 12px; color: var(--accent); font-weight: 800; font-size: 24px; letter-spacing: 0.08em; text-transform: uppercase; }
+      .lips img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .lips .tag {
+        position: absolute; left: 16px; bottom: 16px; background: var(--accent); color: #111; font-weight: 900;
+        font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 14px 7px; border-radius: 10px;
+      }
       /* Closing card: covers everything for the last line and the hold. */
       #endcard { position: absolute; z-index: 1100; inset: 0; }
       .card {
@@ -1090,7 +1171,7 @@ ${bottomHtml}${split ? `\n      <div id="divider"></div>` : ""}
       <div id="seclist" class="clip" data-start="0" data-duration="${D}" data-track-index="10"><div class="inner"></div></div>${
         extras.linkedin
           ? `\n      <div id="lipanel" class="clip" data-start="0" data-duration="${D}" data-track-index="24"></div>` +
-            `\n      <div id="liquote" class="clip" data-start="0" data-duration="${D}" data-track-index="25"></div>` +
+            `\n      <div id="lipaper" class="clip" data-start="0" data-duration="${D}" data-track-index="25"></div>` +
             `\n      <div id="endcard" class="clip" data-start="0" data-duration="${D}" data-track-index="26"></div>`
           : ""
       }
@@ -1203,11 +1284,12 @@ ${musicHtml}${sfxHtml ? `\n${sfxHtml}` : ""}
       };
       function drawChart(c, box) {
         const ch = c.chart;
-        const el = div("chart", box);
+        const el = div("chart" + (ch.ppDiff ? " pp-diff" : ""), box);
         if (ch.kind === "bars") {
           const BAR_MAX = 470;
-          ch.items.forEach((it) => {
-            const row = div("brow", el);
+          ch.items.forEach((it, i) => {
+            const isDiff = ch.ppDiff && i === ch.items.length - 1;
+            const row = div("brow" + (isDiff ? " diff" : ""), el);
             div("lbl", row, it.label);
             const track = div("btrack", row);
             const w = Math.max(24, Math.round(it.size * BAR_MAX));
@@ -1327,7 +1409,7 @@ ${musicHtml}${sfxHtml ? `\n${sfxHtml}` : ""}
         tl.fromTo(w, { opacity: 1, scale: 1 }, { opacity: 0, scale: 0.7, duration: p.end - out, ease: "power1.in", immediateRender: false }, out);
       });
 
-      // ---- LinkedIn: byline, method diagram, shows / doesn't, quoted findings, closing card ----
+      // ---- LinkedIn: byline, method diagram, shows / doesn't, paper screenshots, closing card ----
       if (DATA.li) {
         const el = (tag, cls, text) => {
           const e = document.createElement(tag);
@@ -1376,14 +1458,19 @@ ${musicHtml}${sfxHtml ? `\n${sfxHtml}` : ""}
           };
           showPanel(li.verdict, box, [half("yes", "What it shows", li.verdict.shows), half("no", "What it doesn't", li.verdict.doesnt)]);
         }
-        const quotes = document.getElementById("liquote");
-        li.quotes.forEach((q) => {
-          const box = el("div", "liq");
-          box.appendChild(el("div", "t", "\u201C" + q.text + "\u201D"));
-          box.appendChild(el("div", "src", "From the paper"));
-          quotes.appendChild(box);
-          tl.fromTo(box, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, q.start);
-          tl.fromTo(box, { opacity: 1 }, { opacity: 0, duration: 0.2, ease: "power1.in", immediateRender: false }, Math.max(q.start + 0.5, q.end - 0.2));
+        const papers = document.getElementById("lipaper");
+        (li.paperShots || []).forEach((q) => {
+          const box = el("div", "lips");
+          const img = el("img", "");
+          img.src = q.file;
+          img.alt = "";
+          box.appendChild(img);
+          box.appendChild(el("div", "tag", "From the paper"));
+          papers.appendChild(box);
+          const out = Math.max(q.start + 0.5, q.end - 0.25);
+          tl.fromTo(box, { opacity: 0, y: 40, scale: 0.88, rotation: -4 }, { opacity: 1, y: 0, scale: 1, rotate: -1, duration: 0.4, ease: "back.out(1.6)" }, q.start);
+          tl.fromTo(img, { scale: 1 }, { scale: 1.05, duration: q.end - q.start, ease: "none" }, q.start);
+          tl.fromTo(box, { opacity: 1 }, { opacity: 0, duration: q.end - out, ease: "power1.in", immediateRender: false }, out);
         });
         if (li.card) {
           const c = li.card;

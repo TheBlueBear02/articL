@@ -4,10 +4,10 @@ Steps 1–2 of the create flow live here (`CreateStart`: upload, then audience).
 
 ## Chrome
 
-- **Top bar** — logo left-aligned; optional back; on step 1 an **Upload PDF** yellow button on the right; yellow progress bar. No step count in the header. Width: `max-w-md` mobile, `max-w-6xl` desktop.
+- **Top bar** — logo left-aligned (full-loads `/create` step 1 / upload, even from audience or a job); optional back; on step 1 an **Upload PDF** yellow button on the right; yellow progress bar. No step count in the header. Width: `max-w-md` mobile, `max-w-6xl` desktop.
 - **Step heading** — grey eyebrow with `N/7` on the same row; big title + helper under it (`StepHeading` in `ui.tsx`).
 - **Mobile** — single column (`max-w-md`), fixed bottom `ActionBar`.
-- **Desktop (`lg+`)** — two-pane shell: left = same step components + docked actions; right = phone preview, step rail, then **recommendations / reviews** (`CreateReviews`). Both columns scroll with the page (no sticky right pane). One component set for both layouts.
+- **Desktop (`lg+`)** — two-pane shell: left = same step components + docked actions; right = phone preview + step rail. Both columns scroll with the page (no sticky right pane). One component set for both layouts.
 
 ## Steps (7 listed)
 
@@ -22,6 +22,14 @@ Steps 1–2 of the create flow live here (`CreateStart`: upload, then audience).
 | 7 | Creating the video | AI (yellow) | ~est from last 5 videos |
 
 Step 1 is upload only (audience types are informational, not buttons). Picking a PDF moves to step 2 (audience). Build and result both highlight listed step 7. Older jobs without `audience_confirmed` show a recovery audience picker on `/create/<id>`.
+
+Failed jobs show “We couldn’t finish this one” with a yellow **Try another paper** button that full-loads `/create` (fresh upload). Missing/invalid job links use the same route via **Start a new video**. The result-screen **Try another paper** row does the same.
+
+### Script drafting (step 6)
+
+`produce-voice` drafts up to 3 times per point set. If checks still fail with a length problem (over the audience word budget), it drops the **last non-lead** point from `selected_point_ids`, updates the job, and redrafts (up to 3 drops, never below 2 points). The lead/payoff finding is never dropped.
+
+Voiceover uses OpenAI `gpt-4o-mini-tts` with voice `cedar` by default (`app/src/lib/voice.ts`). Override with `OPENAI_TTS_MODEL` / `OPENAI_TTS_VOICE` in `.env` (restart Next/Inngest after changes). Social still uses TTS speed 1.1; student/academic use 1.0.
 
 ### Automated estimates
 
@@ -42,7 +50,7 @@ Shown in the desktop rail on the right of the step title as `~45s` (omitted when
 5. **Audience types** — 3-column grid; each yellow-bordered card has a soft `.brand-lines-section` wash (logo L vertical strokes), shows format + duration, expands to script-structure chips + **Create video** (scrolls to top / upload). Real audience choice is still step 2.
 6. **Recent videos** — last finished reels (in-column on desktop; edge-bleed swipe on mobile).
 7. **Q&A** — shared `HomeFaq` with `compact` (tighter type/padding for the create column and mobile).
-8. **Recommendations** — `CreateReviews` placeholder quotes (mobile only here; desktop uses the right column).
+8. **Recommendations** — `CreateReviews` placeholder quotes (mobile only; not shown in the desktop right column).
 9. **Action bar** — Upload PDF.
 
 ## Step 2 (`AudiencePicker`)
@@ -59,12 +67,14 @@ Who the video is for (General public / Students / Peers & policymakers). Continu
 | 6 | Build progress + part thumbs |
 | 7 | Finished video |
 
+On the build screen (listed step 7), **Cover frame** thumbnails share the full card width in one row (`flex-1`, 9:16), not a small horizontal scroller.
+
 ## Components
 
 - `create-start.tsx` — steps 1–2; navigates to `/create/<id>` after audience.
 - `create-flow.tsx` — later steps on a job; `Shell` two-pane layout.
-- `create-aside.tsx` — desktop phone frame, step rail, and `CreateReviews` (scrolls with the page).
-- `create-reviews.tsx` — placeholder researcher recommendations (desktop aside + mobile step 1).
+- `create-aside.tsx` — desktop phone frame and step rail (scrolls with the page).
+- `create-reviews.tsx` — placeholder researcher recommendations (mobile step 1 only).
 - `step-upload.tsx` — step 1 UI (PDF + informational audience types).
 - `step-audience.tsx` — step 2 / recovery audience picker + shared `AUDIENCE_OPTIONS`.
 - `audience-types.tsx` — audience preview on step 1; click a card to expand script-structure chips + Create video (scrolls to upload).

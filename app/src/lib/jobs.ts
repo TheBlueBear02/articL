@@ -124,8 +124,8 @@ export type Popup = {
   query: string;
 };
 
-/** Chart kinds: "bars" compares 2-3 groups, "change" shows one measure at 2 times, "share" is one
- *  percentage of a whole (a 10x10 grid). */
+/** Chart kinds: "bars" compares 1-3 groups (a solo percentage-point effect is one yellow bar),
+ *  "change" shows one measure at 2 times, "share" is one percentage of a whole (a 10x10 grid). */
 export const CHART_KINDS = ["bars", "change", "share"] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
 /** An on-screen chart for a beat. Every value and label is checked against the point's source

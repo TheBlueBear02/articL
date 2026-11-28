@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -60,8 +59,17 @@ export function TopBar({
           </button>
         )}
         {/* The JPG (303x172) has empty space above and below the artwork (rows 49-156):
-            show only the artwork, 31 px tall. */}
-        <Link href="/" aria-label="ArticL home" className="inline-flex h-[31px] shrink-0 overflow-hidden">
+            show only the artwork, 31 px tall. Full load so /create always remounts on step 1
+            (soft nav to the same URL leaves the audience step open). */}
+        <a
+          href="/create"
+          aria-label="Create a new video"
+          className="inline-flex h-[31px] shrink-0 overflow-hidden"
+          onClick={(e) => {
+            e.preventDefault();
+            window.location.assign("/create");
+          }}
+        >
           <Image
             src="/logos/header-logo.jpg"
             alt="ArticL"
@@ -70,7 +78,7 @@ export function TopBar({
             className="h-[49px] w-auto max-w-none -translate-y-[28.5%]"
             priority
           />
-        </Link>
+        </a>
         <div className="ml-auto flex shrink-0 items-center">{action}</div>
       </div>
       <div className="mx-auto h-[3px] w-full max-w-md px-4 lg:max-w-6xl lg:px-6">

@@ -1,6 +1,7 @@
-// The "Paper page" add-on: the article's first page as a card in the video. The image is drawn from
-// the PDF during the render, into the render's temp project folder, so it is never stored: the
-// folder is deleted once the video is saved (or the render fails).
+// The "Paper page" add-on (and LinkedIn finding screenshot popups): the article's first page as a
+// card in the video. The image is drawn from the PDF during the render, into the render's temp
+// project folder, so it is never stored: the folder is deleted once the video is saved (or the
+// render fails). Later: specific pages for specific points.
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { renderPageAsImage } from "unpdf";
 

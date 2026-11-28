@@ -77,12 +77,12 @@ async function readAddonMedia(jobId: string): Promise<AddonMedia> {
 }
 
 /** LinkedIn's timeline layout and on-screen parts. Null for Social and Student videos (they loop). */
-type LinkedinPlan = { layout: TimelineLayout; extras: LinkedinExtras; quoteSegments: number[] };
+type LinkedinPlan = { layout: TimelineLayout; extras: LinkedinExtras; paperShotSegments: number[] };
 
 /**
  * LinkedIn videos: no loop (the closing card holds CARD_HOLD_S), a method diagram from the verified
  * study setting on the first method beat, "What it shows / What it doesn't" on the limitation beat,
- * the paper's own sentence under each finding, and a closing card with the paper's details. Built
+ * a paper-page screenshot under each finding, and a closing card with the paper's details. Built
  * from saved data only, so fetch-broll and start-render get the same layout.
  */
 async function linkedinPlan(jobId: string, segments: Segment[]): Promise<LinkedinPlan | null> {
@@ -119,11 +119,11 @@ async function linkedinPlan(jobId: string, segments: Segment[]): Promise<Linkedi
     panels[limitAt] = "verdict";
     extras.verdict = { shows: lead.text, doesnt: pointAt(limitAt)!.text };
   }
-  // Findings: paper evidence for a short one-sentence on-screen popup (trimmed further in composition).
-  extras.quotes = {};
+  // Findings: a paper-page screenshot popup (image attached at render time when a PDF exists).
+  extras.paperShots = [];
   segments.forEach((_, i) => {
     const p = pointAt(i);
-    if (p && ["stat", "claim", "quote"].includes(p.type) && !panels[i]) extras.quotes![i] = p.evidence.split(/\.{3}|…/)[0].trim();
+    if (p && ["stat", "claim", "quote"].includes(p.type) && !panels[i]) extras.paperShots!.push(i);
   });
 
   const authors = meta.authors ?? [];
@@ -140,7 +140,7 @@ async function linkedinPlan(jobId: string, segments: Segment[]): Promise<Linkedi
   return {
     layout: { endHold: CARD_HOLD_S, panels },
     extras,
-    quoteSegments: Object.keys(extras.quotes).map(Number),
+    paperShotSegments: extras.paperShots,
   };
 }
 
@@ -353,20 +353,28 @@ export const renderVideo = inngest.createFunction(
       const setting = (s?.study_setting ?? null) as StudySetting | null;
       const place = setting?.place?.value;
 
+      const timelineForAddons = buildTimeline(segments, layout);
       if (addons.map) {
         const country = findCountry(place);
+        // Verdict panel still blocks the map; the method panel yields to it (composition delays the
+        // card until the zoom ends) so peers & policymakers get the same map intro.
+        const panelBusy: [number, number][] = li
+          ? timelineForAddons.segments
+              .filter((s) => s.panel && s.panel !== "method")
+              .map((s) => [s.start, s.start + s.length])
+          : [];
         // The country and the place's own names ("Java", "Delhi"): the script may say either.
-        const slot = country ? planMap(buildTimeline(segments, layout), [...country.words, ...placeNames(place)]) : null;
+        const slot = country ? planMap(timelineForAddons, [...country.words, ...placeNames(place)], panelBusy) : null;
         if (country && slot) {
           addonMedia.map = { country: country.name, label: country.label, period: periodLabel(setting?.period?.value), ...slot };
         }
       }
       // Paper page: only the timing is saved here; the image is drawn from the PDF at render time.
-      // LinkedIn: panels, quoted findings and the closing card hold the band, so overlays wait.
-      const liBusy = li ? linkedinBusy(buildTimeline(segments, layout), li.quoteSegments) : [];
+      // LinkedIn: panels, finding screenshots and the closing card hold the band, so overlays wait.
+      const liBusy = li ? linkedinBusy(timelineForAddons, li.paperShotSegments) : [];
       if (addons.paperPage && (await hasPdf(jobId))) {
         const mapBusy: [number, number][] = addonMedia.map ? [[addonMedia.map.start, addonMedia.map.end]] : [];
-        const slot = planPaperPage(buildTimeline(segments, layout), [...mapBusy, ...liBusy]);
+        const slot = planPaperPage(timelineForAddons, [...mapBusy, ...liBusy]);
         if (slot) addonMedia.paperPage = { page: 1, ...slot };
       }
       if (addons.popups) {
@@ -492,16 +500,34 @@ export const renderVideo = inngest.createFunction(
       // Paper page: drawn from the PDF straight into the temp project folder, which is deleted after
       // the render; never uploaded to Storage. A page that can't be drawn is left out.
       let paperPage: CompositionExtras["paperPage"];
-      if (addonMedia.paperPage) {
-        const pp = addonMedia.paperPage;
+      let paperJpeg: Buffer | undefined;
+      const needsPaperShot = !!(li?.extras.paperShots?.length && (await hasPdf(jobId)));
+      if (addonMedia.paperPage || needsPaperShot) {
         try {
-          const file = `assets/paper-page-${pp.page}.jpg`;
-          extraFiles.push({ path: file, content: await renderPaperPage(await downloadPdf(jobId), pp.page) });
-          paperPage = { file, start: pp.start, end: pp.end };
+          paperJpeg = await renderPaperPage(await downloadPdf(jobId), addonMedia.paperPage?.page ?? 1);
         } catch (e) {
           console.warn(`[render-video] no paper page for ${jobId}: ${e instanceof Error ? e.message : e}`);
         }
       }
+      if (addonMedia.paperPage && paperJpeg) {
+        const pp = addonMedia.paperPage;
+        const file = `assets/paper-page-${pp.page}.jpg`;
+        extraFiles.push({ path: file, content: paperJpeg });
+        paperPage = { file, start: pp.start, end: pp.end };
+      }
+      // LinkedIn findings: same first-page screenshot as a popup (later: page per point).
+      const linkedin: CompositionExtras["linkedin"] = li?.extras
+        ? {
+            ...li.extras,
+            ...(needsPaperShot && paperJpeg
+              ? (() => {
+                  const file = "assets/paper-shot.jpg";
+                  extraFiles.push({ path: file, content: paperJpeg });
+                  return { paperShotFile: file };
+                })()
+              : { paperShots: [] }),
+          }
+        : undefined;
 
       // Sound effects, timed to the final pop-ups (and paper page), callouts, beats and map.
       let sfx: CompositionExtras["sfx"];
@@ -525,7 +551,7 @@ export const renderVideo = inngest.createFunction(
         map,
         paperPage,
         sfx,
-        linkedin: li?.extras,
+        linkedin,
       });
 
       const dir = await writeProject(jobId, [

@@ -1,4 +1,4 @@
-/** Placeholder recommendations / reviews for the create page (desktop right column + mobile footer). */
+/** Placeholder recommendations / reviews for the create page (mobile step 1 footer). */
 const REVIEWS: { quote: string; name: string; role: string; stars: number }[] = [
   {
     quote: "Uploaded my paper and had a clean reel the same afternoon. Numbers matched the source — that mattered most.",
@@ -49,8 +49,7 @@ function Stars({ n }: { n: number }) {
 }
 
 /**
- * Vertical list of (placeholder) recommendations. Narrow layout for the desktop aside;
- * a bit roomier on mobile when shown under the create page content.
+ * Vertical list of (placeholder) recommendations under the create page content on mobile.
  */
 export function CreateReviews({ className = "" }: { className?: string }) {
   return (

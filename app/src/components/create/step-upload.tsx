@@ -87,7 +87,6 @@ export function UploadDrop({ onPick, error }: { onPick: (file: File) => void; er
 
       <HomeFaq compact />
 
-      {/* Desktop shows the same list under the right-column rail. */}
       <CreateReviews className="mt-10 lg:hidden" />
 
       <ActionBar pin="viewport">

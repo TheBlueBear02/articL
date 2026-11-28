@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import type { Job } from "@/lib/jobs";
 import { formatEstimate, type EstimateKey } from "@/lib/create-estimates";
 import { TOTAL_STEPS, cx, Spinner } from "./ui";
-import { CreateReviews } from "./create-reviews";
 import { PaperToReel } from "./paper-to-reel";
 import { useMediaLinks } from "./step-build";
 import { scriptBlocks } from "./step-review";
@@ -28,7 +27,7 @@ const RAIL_STEPS: RailStep[] = [
 
 type Estimates = Partial<Record<EstimateKey, number | null>>;
 
-/** Desktop-only right pane: step rail + sticky phone preview. Hidden below `lg`. */
+/** Desktop-only right pane: phone preview + step rail. Hidden below `lg`. */
 export function CreateAside({
   step,
   listed,
@@ -62,8 +61,6 @@ export function CreateAside({
       </PhoneFrame>
       <div className="h-px w-full bg-neutral-200" role="separator" />
       <StepRail step={listed} estimates={estimates} />
-      <div className="h-px w-full bg-neutral-200" role="separator" />
-      <CreateReviews />
     </aside>
   );
 }

@@ -1,9 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import type { Job } from "@/lib/jobs";
-import { ActionBar, Card, listedStep, Skeleton, TopBar } from "./ui";
+import { ActionBar, Button, Card, listedStep, Skeleton, TopBar } from "./ui";
 import { useJob } from "./use-job";
 import { StepAudience } from "./step-audience";
 import { StepFindings } from "./step-findings";
@@ -13,6 +12,11 @@ import { StepReview } from "./step-review";
 import { StepBuild } from "./step-build";
 import { StepResult } from "./step-result";
 import { CreateAside } from "./create-aside";
+
+/** Leave a job page for a fresh /create upload (full load so soft-nav from /create/[id] can't stall). */
+function goCreate() {
+  window.location.assign("/create");
+}
 
 type Step = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
@@ -56,9 +60,7 @@ export function CreateFlow({ jobId }: { jobId: string }) {
       <Shell step={1}>
         <Card className="mt-8 p-6 text-[15px] text-neutral-600">{loadError ?? "This video doesn't exist (or the link is wrong)."}</Card>
         <ActionBar>
-          <Link href="/create" className="inline-flex h-[52px] flex-1 items-center justify-center rounded-2xl bg-brand text-[15px] font-semibold">
-            Start a new video
-          </Link>
+          <Button onClick={goCreate}>Start a new video</Button>
         </ActionBar>
       </Shell>
     );
@@ -106,9 +108,7 @@ export function CreateFlow({ jobId }: { jobId: string }) {
           <Card className="mt-5 p-5 text-[14px] leading-relaxed text-neutral-600">{job.error ?? "Something went wrong."}</Card>
         </div>
         <ActionBar>
-          <Link href="/create" className="inline-flex h-[52px] flex-1 items-center justify-center rounded-2xl bg-brand text-[15px] font-semibold">
-            Try another paper
-          </Link>
+          <Button onClick={goCreate}>Try another paper</Button>
         </ActionBar>
       </Shell>
     );

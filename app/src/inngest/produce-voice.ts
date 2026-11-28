@@ -6,6 +6,7 @@ import {
   checkScript,
   draftScript,
   lengthFor,
+  LENGTH_OVER_PROBLEM,
   sectionFor,
   OPTIONAL_FIELD_PROBLEM,
   scriptSegments,
@@ -23,6 +24,10 @@ import { checkOverclaims } from "@/lib/overclaim";
 import { titleOf, videoOrder } from "@/lib/create-flow";
 
 const DRAFT_ATTEMPTS = 3; // the reel-structure checks (loop lead-in, hashtags) reject more first drafts
+/** Keep at least this many beats when dropping points to fit the word budget. */
+const MIN_SCRIPT_POINTS = 2;
+/** Cap how many times we drop a point for length in one draft round. */
+const MAX_LENGTH_DROPS = 3;
 
 // Phase 3: selected points -> checked script -> voiceover per segment -> word timestamps.
 export const produceVoice = inngest.createFunction(
@@ -68,55 +73,79 @@ export const produceVoice = inngest.createFunction(
         const settingText = settingBlock(setting);
 
         const all = (job.candidate_points ?? []) as CandidatePoint[];
-        const points = ((job.selected_point_ids ?? []) as string[])
+        let points = ((job.selected_point_ids ?? []) as string[])
           .map((id) => all.find((p) => p.id === id))
           .filter((p): p is CandidatePoint => !!p);
+        // Mutable copy: when a draft stays too long we drop the last non-lead point and redraft.
+        let fixedParts: FixedParts | undefined = fixed
+          ? { ...fixed, order: fixed.order.filter((id) => points.some((p) => p.id === id)) }
+          : undefined;
         const text: string = job.extracted_text ?? "";
         const title = text.split("\n").find((l) => l.trim().length > 10)?.trim() ?? "Untitled article";
         // Abstract and start of the introduction: enough to say where and when the study took place.
         const opening = text.slice(0, 3000);
 
-        const checkOpts = { allowQuestionHook: !!fixed?.questionHook };
+        const checkOpts = { allowQuestionHook: !!fixedParts?.questionHook };
         let feedback: string[] = [];
         const calls: TokenUsage[] = []; // every draft attempt is billed, passed or not
-        for (let attempt = 1; attempt <= DRAFT_ATTEMPTS; attempt++) {
-          const { script: raw, usage, model } = await draftScript({
-            title,
-            opening,
-            points,
-            setting,
-            maxWords,
-            feedback,
-            audience,
-            fixed: fixed ?? undefined,
-          });
-          calls.push(tokensOf(model, usage));
-          // Slips with one right answer are corrected, not sent back for a rewrite.
-          let { script: drafted } = autoFixScript(raw, points, audience);
-          const source = `${title}\n${opening}`;
-          feedback = checkScript(drafted, points, maxWords, source, settingText, audience, checkOpts);
-          // Last try: if only the optional on-screen title or post caption still fail, leave those
-          // out rather than fail the whole video, and accept a script that's a little short.
-          // Spoken-script problems still fail the run.
-          const forgivable = (p: string) => OPTIONAL_FIELD_PROBLEM.test(p) || SOFT_PROBLEM.test(p);
-          if (attempt === DRAFT_ATTEMPTS && feedback.length && feedback.every(forgivable)) {
-            drafted = {
-              ...drafted,
-              hookTitle: feedback.some((p) => p.startsWith("Hook title")) ? undefined : drafted.hookTitle,
-              postCaption: feedback.some((p) => p.startsWith("Post caption")) ? undefined : drafted.postCaption,
-            };
-            feedback = checkScript(drafted, points, maxWords, source, settingText, audience, checkOpts).filter((p) => !SOFT_PROBLEM.test(p));
+        let drops = 0;
+
+        while (true) {
+          for (let attempt = 1; attempt <= DRAFT_ATTEMPTS; attempt++) {
+            const { script: raw, usage, model } = await draftScript({
+              title,
+              opening,
+              points,
+              setting,
+              maxWords,
+              feedback,
+              audience,
+              fixed: fixedParts,
+            });
+            calls.push(tokensOf(model, usage));
+            // Slips with one right answer are corrected, not sent back for a rewrite.
+            let { script: drafted } = autoFixScript(raw, points, audience);
+            const source = `${title}\n${opening}`;
+            feedback = checkScript(drafted, points, maxWords, source, settingText, audience, checkOpts);
+            // Last try: if only the optional on-screen title or post caption still fail, leave those
+            // out rather than fail the whole video, and accept a script that's a little short.
+            // Spoken-script problems still fail the run.
+            const forgivable = (p: string) => OPTIONAL_FIELD_PROBLEM.test(p) || SOFT_PROBLEM.test(p);
+            if (attempt === DRAFT_ATTEMPTS && feedback.length && feedback.every(forgivable)) {
+              drafted = {
+                ...drafted,
+                hookTitle: feedback.some((p) => p.startsWith("Hook title")) ? undefined : drafted.hookTitle,
+                postCaption: feedback.some((p) => p.startsWith("Post caption")) ? undefined : drafted.postCaption,
+              };
+              feedback = checkScript(drafted, points, maxWords, source, settingText, audience, checkOpts).filter((p) => !SOFT_PROBLEM.test(p));
+            }
+            if (!feedback.length) {
+              const script = { ...drafted, sourceCredit: verifyCredit(drafted.sourceCredit, text) };
+              await setJob(jobId, { script, selected_point_ids: points.map((p) => p.id) });
+              const pointTypes = Object.fromEntries(points.map((p) => [p.id, p.type]));
+              await saveTokens(jobId, `script:${round}`, calls);
+              return { ok: true as const, script, usage, model, attempt, pointTypes, drops };
+            }
           }
-          if (!feedback.length) {
-            const script = { ...drafted, sourceCredit: verifyCredit(drafted.sourceCredit, text) };
-            await setJob(jobId, { script });
-            const pointTypes = Object.fromEntries(points.map((p) => [p.id, p.type]));
-            await saveTokens(jobId, `script:${round}`, calls);
-            return { ok: true as const, script, usage, model, attempt, pointTypes };
-          }
+
+          // Still too long after the rewrites: drop the last non-lead point and try again.
+          const dropId =
+            drops < MAX_LENGTH_DROPS && feedback.some((p) => LENGTH_OVER_PROBLEM.test(p))
+              ? lastDroppablePointId(points, fixedParts)
+              : null;
+          if (!dropId) break;
+
+          points = points.filter((p) => p.id !== dropId);
+          if (fixedParts) fixedParts = { ...fixedParts, order: fixedParts.order.filter((id) => id !== dropId) };
+          drops += 1;
+          await setJob(jobId, { selected_point_ids: points.map((p) => p.id) });
+          feedback = [
+            `Point ${dropId} was removed to fit the word limit. Cover only these point ids exactly once: ${points.map((p) => p.id).join(", ")}.`,
+          ];
         }
+
         await saveTokens(jobId, `script:${round}`, calls);
-        return { ok: false as const, problems: feedback };
+        return { ok: false as const, problems: feedback, drops };
       });
 
       if (!draft.ok && previous) {
@@ -166,7 +195,7 @@ export const produceVoice = inngest.createFunction(
             .upload(audioPath, audio, { contentType: "audio/mpeg", upsert: true });
           if (error) throw new Error(`Uploading ${audioPath} failed: ${error.message}`);
           const { duration, words } = await transcribeWords(audio, part.text);
-          // tts-1 bills the characters read aloud; Whisper the minutes of audio it hears.
+          // gpt-4o-mini-tts bills text+audio tokens (we still log chars for estimates); Whisper bills audio minutes.
           await saveUsage(jobId, `voice:${round}:${i}`, { ttsChars: part.text.length, whisperSeconds: duration });
           return { ...part, audioPath, duration, words };
         }),
@@ -199,6 +228,21 @@ export const produceVoice = inngest.createFunction(
     }
   },
 );
+
+/**
+ * Last point we can drop for length: end of the beat order (or selected list), never the lead/payoff,
+ * and never below MIN_SCRIPT_POINTS.
+ */
+function lastDroppablePointId(points: CandidatePoint[], fixed?: FixedParts): string | null {
+  if (points.length <= MIN_SCRIPT_POINTS) return null;
+  const order = fixed?.order?.length ? fixed.order : points.map((p) => p.id);
+  const lead = fixed?.payoffPointId;
+  for (let i = order.length - 1; i >= 0; i--) {
+    const id = order[i];
+    if (id !== lead && points.some((p) => p.id === id)) return id;
+  }
+  return null;
+}
 
 /** The /create flow's chosen hook, lead and beat order; null for jobs from the original page. */
 async function readFixedParts(jobId: string, audience: Audience): Promise<FixedParts | null> {

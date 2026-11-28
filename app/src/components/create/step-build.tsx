@@ -183,7 +183,7 @@ function CoverCard({ job, links, titles, index }: { job: Job; links: (string | n
           <Working>Frames appear once the visuals are found…</Working>
         </div>
       ) : (
-        <div className="a2r-noscrollbar -mx-5 mt-4 flex snap-x gap-2.5 overflow-x-auto px-5 pb-1">
+        <div className="mt-4 flex w-full gap-2">
           {links.map((url, i) =>
             url ? (
               <button
@@ -193,13 +193,13 @@ function CoverCard({ job, links, titles, index }: { job: Job; links: (string | n
                 aria-pressed={chosen === i}
                 aria-label={`Use ${titles[i] ?? `part ${i + 1}`} as the cover`}
                 className={cx(
-                  "relative h-[128px] w-[72px] shrink-0 snap-start overflow-hidden rounded-xl transition duration-200",
+                  "relative aspect-[9/16] min-w-0 flex-1 overflow-hidden rounded-xl transition duration-200",
                   chosen === i ? "shadow-[0_0_0_2.5px_var(--a2r-brand)]" : "opacity-80",
                 )}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={url} alt="" className="h-full w-full object-cover" />
-                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-4 pb-1 text-left text-[9px] font-semibold text-white">
+                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 pt-5 pb-1.5 text-left text-[10px] font-semibold leading-tight text-white">
                   {titles[i]}
                 </span>
                 {saving === i && (
